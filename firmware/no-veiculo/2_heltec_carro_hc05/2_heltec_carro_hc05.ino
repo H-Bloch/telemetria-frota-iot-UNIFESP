@@ -52,7 +52,7 @@
 
 // ---------- Atualização pelo navegador (OTA) ----------
 // A cada nova versão, aumente o FW_VERSAO (aparece na tela de abertura).
-#define FW_VERSAO        1
+#define FW_VERSAO        2
 #define OTA_SSID         "OBD-CARRO"       // rede que a placa cria no modo atualização
 #define OTA_SENHA        "obd2lora"        // senha da rede e da página (mín. 8 letras)
 #define OTA_USUARIO      "admin"           // usuário da página
@@ -161,20 +161,25 @@ String elmConfig(const char *cmd, uint32_t timeoutMs = 3000) {
 }
 
 // Testa formas de enviar e fica com a que o ELM entende sem picotar nem atrasar.
+// Com o seu HC-05 + ELM, sem prefixo o ELM recebe o 1º caractere estragado e responde "?".
 // Alterna ATI (responde "ELM327 v2.1") e ATRV (responde a tensão, ex. "12.4V"):
 // se a resposta vier trocada, é sinal de resposta atrasada e não conta ponto.
-void escolherPrefixo() {
-  const char *opcoes[] = {"", "\r", " ", "  "};
-  const char *nomes[]  = {"nenhum", "enter antes", "1 espaco", "2 espacos"};
+// Roda ANTES da configuração (senão até o ATE0 chega estragado), então tira o eco do comando.
+// Devolve quantas respostas vieram limpas com o melhor prefixo (0 a 6).
+int escolherPrefixo() {
+  const char *opcoes[] = {"\r", "", " ", "  "};
+  const char *nomes[]  = {"enter antes", "nenhum", "1 espaco", "2 espacos"};
   int melhor = 0, melhorPontos = -1;
   for (int i = 0; i < 4; i++) {
     prefixoCmd = opcoes[i];
     int pontos = 0;
     for (int k = 0; k < 6; k++) {
       bool ati = (k % 2 == 0);
-      String r = elmComando(ati ? "ATI" : "ATRV", 2500);
-      bool limpo = r.indexOf("?") < 0;
-      if (ati) limpo = limpo && r.indexOf("ELM") >= 0 && r.indexOf("V", r.indexOf("ELM") + 3) >= 0 && r.length() < 20;
+      const char *cmd = ati ? "ATI" : "ATRV";
+      String r = elmComando(cmd, 2500);
+      if (r.startsWith(cmd)) r = r.substring(strlen(cmd));   // eco ligado: tira o comando
+      bool limpo = r.length() > 0 && r.indexOf("?") < 0;
+      if (ati) limpo = limpo && r.indexOf("ELM") >= 0 && r.length() < 20;
       else     limpo = limpo && r.indexOf("ELM") < 0 && r.indexOf("V") > 0 && r.length() < 8;
       if (limpo) pontos++;
       vTaskDelay(pdMS_TO_TICKS(150));
@@ -185,10 +190,11 @@ void escolherPrefixo() {
   }
   prefixoCmd = opcoes[melhor];
   Serial.printf("  Usando prefixo: %s\n", nomes[melhor]);
+  return melhorPontos;
 }
 
-// Retorna: 0 = ELM não responde | 1 = ELM ok, carro não | 2 = tudo ok
-int inicializarELM() {
+// Parte 1: fala com o ELM (não precisa do carro). Retorna false se o ELM não responde.
+bool configurarELM() {
   Serial.println("Inicializando ELM327 (via HC-05)...");
 
   // Limpa qualquer comando pela metade que tenha ficado no ELM
@@ -196,39 +202,52 @@ int inicializarELM() {
   vTaskDelay(pdMS_TO_TICKS(500));
   while (Serial1.available()) Serial1.read();
 
-  String z = elmComando("ATZ", 5000);
-  Serial.println("  ATZ    -> " + z);
-  vTaskDelay(pdMS_TO_TICKS(2000));                 // clone v2.1 demora pra voltar do reset
-  while (Serial1.available()) Serial1.read();
+  // 1º acerta o jeito de enviar. Só reseta (ATZ) se nada funcionar:
+  // alguns clones derrubam o Bluetooth no ATZ.
+  if (escolherPrefixo() == 0) {
+    String z = elmComando("ATZ", 5000);
+    Serial.println("  ATZ    -> " + (z.length() ? z : String("(nada)")));
+    vTaskDelay(pdMS_TO_TICKS(3000));                // clone v2.1 demora pra voltar do reset
+    while (Serial1.available()) Serial1.read();
+    if (escolherPrefixo() == 0) {
+      Serial.println("  ELM327 nao respondeu: HC-05 conectado? (LED do HC-05 deve dar 2 piscadas a cada 2 s)");
+      Serial.println("  Se aparecer o proprio comando de volta (ATI -> ATI), os fios 2 e 7 estao se encostando.");
+      return false;
+    }
+  }
 
-  bool elmVivo = z.length() > 0;                   // qualquer resposta = HC-05 conectado no ELM
-  if (elmVivo) escolherPrefixo();
+  // Depois configura, já com o prefixo certo
   const char *cfg[] = {"ATE0", "ATL0", "ATS0", "ATH0", "ATSTFF", "ATSP0"};
   for (const char *c : cfg) {
     String r = elmConfig(c);
     Serial.printf("  %-6s -> %s\n", c, r.c_str());
-    if (r.length() > 0) elmVivo = true;
     vTaskDelay(pdMS_TO_TICKS(200));                // folga entre comandos
   }
-  if (!elmVivo) {
-    Serial.println("  ELM327 nao respondeu: HC-05 conectado? (LED do HC-05 deve dar 2 piscadas a cada 2 s)");
-    return 0;
-  }
+  return true;
+}
 
-  String r;
-  for (int tent = 0; tent < 5; tent++) {
-    r = elmComando("0100", 15000);
-    Serial.println("  0100   -> " + r);
-    if (r.indexOf("4100") >= 0) break;
-    if (r.indexOf("?") < 0 && r.indexOf("0100") >= 0) break;   // chegou inteiro: a resposta vale
-    vTaskDelay(pdMS_TO_TICKS(300));
+// Parte 2: fala com o carro (protocolo automático, ATSP0). Retorna true quando o carro responde.
+// O ELM guarda o protocolo que achou, então só a 1ª pergunta demora.
+bool conectarCarro() {
+  for (int tent = 0; tent < 3; tent++) {
+    // 0100 = "quais PIDs voce tem"; 010D = velocidade. Qualquer um que responder serve.
+    const char *pergunta = (tent == 2) ? "010D" : "0100";
+    const char *alvo     = (tent == 2) ? "410D" : "4100";
+    String r = elmComando(pergunta, 20000);          // a busca de protocolo pode levar ~10 s
+    Serial.printf("  %-6s -> %s\n", pergunta, r.length() ? r.c_str() : "(nada)");
+
+    if (r.indexOf(alvo) >= 0) {
+      Serial.println("  ATDPN  -> " + elmComando("ATDPN", 2000) + "  (protocolo que o ELM achou)");
+      return true;
+    }
+    if (r.indexOf("NODATA") >= 0 || r.indexOf("UNABLE") >= 0 || r.indexOf("ERROR") >= 0)
+      Serial.println("  >>> O ELM perguntou e a ECU nao respondeu (ignicao/motor ligado?)");
+    else if (r.length() == 0)
+      Serial.println("  >>> Sem resposta nenhuma do ELM");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    while (Serial1.available()) Serial1.read();
   }
-  if (r.indexOf("4100") >= 0) return 2;
-  if (r.indexOf("NODATA") >= 0 || r.indexOf("UNABLE") >= 0)
-    Serial.println("  >>> O ELM perguntou e a ECU NAO respondeu: o MOTOR esta ligado?");
-  else
-    Serial.println("  (resposta picotada pelo HC-05, tentando de novo)");
-  return 1;
+  return false;
 }
 
 // Lê um PID do modo 01. Devolve n (bytes lidos) ou 0 se falhou.
@@ -283,14 +302,23 @@ void integrarViagem() {
 }
 
 void tarefaOBD(void *) {
-  bool pronto = false;
+  bool elmOk = false;    // ELM respondendo (HC-05 conectado)
+  bool pronto = false;   // carro respondendo
   int falhas = 0;
 
   for (;;) {
+    if (!elmOk) {
+      if (!configurarELM()) { estadoObd = SEM_ELM; vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
+      elmOk = true;
+    }
     if (!pronto) {
-      int st = inicializarELM();
-      if (st == 0)      { estadoObd = SEM_ELM; vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
-      else if (st == 1) { estadoObd = SEM_ECU; vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
+      if (!conectarCarro()) {
+        estadoObd = SEM_ECU;
+        // Se nem o ELM responde mais, refaz a parte 1 (Bluetooth caiu)
+        if (elmComando("ATI", 2500).indexOf("ELM") < 0) elmOk = false;
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        continue;
+      }
       Serial.println("ELM327 pronto, lendo velocidade.");
       pronto = true;
       falhas = 0;
