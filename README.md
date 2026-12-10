@@ -38,7 +38,6 @@ Leia na ordem para entender e reproduzir o projeto:
 | `enclosure/` | G-code da caixa e da tampa impressas em 3D (ABS). |
 | `firmware/prototipos/` | Versões anteriores com o ESP32 DevKit (scanner Bluetooth, velocímetro com LEDs e ponte serial). |
 | `docs/` | Documentação completa. |
-| `hardware/pci`, `node-red`, `firmware/common` | Reservadas para trabalhos futuros. |
 
 ## Resumo rápido
 

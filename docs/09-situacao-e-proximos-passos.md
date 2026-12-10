@@ -19,8 +19,8 @@
 
 1. **Testar a versão final no carro** e anotar o log da inicialização (o `ATDPN` mostra o protocolo do carro).
 2. **Guardar o prefixo na memória**: hoje o teste de prefixo roda a cada inicialização (1 a 2 s). Dá para salvar o que funcionou e só conferir com 2 comandos.
-3. **PCI** (`hardware/pci/`): trocar a protoboard por uma placa soldada, que aguenta a vibração do carro.
+3. **PCI**: trocar a protoboard por uma placa soldada, que aguenta a vibração do carro.
 4. **Alimentação**: um regulador próprio (12 V → 5 V) ligado na tomada OBD2 (pino 16 tem 12 V) em vez do carregador do acendedor.
-5. **Painel de visualização** (`node-red/`): gráficos em tempo real a partir da planilha ou recebendo os dados direto da estação.
+5. **Painel de visualização** (ex.: Node-RED): gráficos em tempo real a partir da planilha ou recebendo os dados direto da estação.
 6. **Mais veículos**: o ID da viagem já separa viagens; para uma frota, incluir um ID fixo do veículo no pacote LoRa e uma coluna na planilha.
 7. **Segurança**: a `CHAVE` vai em texto no POST (protegido pelo HTTPS). Para produção, gerar uma chave por estação e não publicar o código com o Wi-Fi preenchido.

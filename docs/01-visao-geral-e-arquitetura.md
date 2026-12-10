@@ -65,4 +65,3 @@ O histórico detalhado dos problemas encontrados está em [07-historico-problema
 | `enclosure/` | Arquivos de impressão 3D da caixa e da tampa (G-code). |
 | `firmware/prototipos/` | Códigos dos protótipos com ESP32 DevKit. |
 | `docs/` | Esta documentação. |
-| `hardware/pci/`, `node-red/`, `firmware/common/` | Pastas reservadas, ainda vazias. |
